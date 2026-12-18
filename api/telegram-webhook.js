@@ -36,28 +36,35 @@ async function locate(input) {
   return results.find(x=>x.country_code==='UA') || results[0];
 }
 async function generateExtras(c,d,day) {
-  if (!process.env.APPKILO_KEY) return '';
+  const fail = (code, detail={}) => { console.warn('Kilo weather extras', JSON.stringify({code,...detail})); return '\n\n⚠️ Творчі доповнення тимчасово недоступні ('+code+').'; };
+  if (!process.env.APPKILO_KEY?.trim()) return fail('MISSING_KEY');
+  const started=Date.now();
+  console.info('Kilo weather extras start', JSON.stringify({model:'kilo-auto/free'}));
   const styles=['затишний і ніжний','дотепний і грайливий','образний і поетичний','бадьорий і життєрадісний','теплий і дружній','лаконічний з легкою іронією'];
   const themes=['маленька приємна несподіванка','творче натхнення','затишна мить','добра розмова','маленька перемога','нове відкриття'];
   const pick=a=>a[crypto.randomInt(a.length)];
   const data={now:{temperature:c.temperature_2m,feelsLike:c.apparent_temperature,condition:condition(c.weather_code),windKmh:c.wind_speed_10m},tomorrow:{date:day,min:d.temperature_2m_min[1],max:d.temperature_2m_max[1],condition:condition(d.weather_code[1]),rainChance:d.precipitation_probability_max[1],maxWindKmh:d.wind_speed_10m_max[1]}};
   try {
     const response=await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions',{
-      method:'POST',headers:{Authorization:'Bearer '+process.env.APPKILO_KEY,'Content-Type':'application/json'},
+      method:'POST',headers:{Authorization:'Bearer '+process.env.APPKILO_KEY.trim(),'Content-Type':'application/json'},
       body:JSON.stringify({model:'kilo-auto/free',temperature:0.95,max_tokens:1800,stream:false,messages:[
         {role:'system',content:'Ти креативний українськомовний автор погодного бота. Створи шість незалежних коротких блоків, кожного разу нові, без шаблонних повторів. Поверни лише JSON з шістьма рядковими полями description, poem, advice, wish, prediction, joke. description: 2–3 природні образні речення про поточну погоду та погоду завтра, чітко розрізняй час, спирайся лише на надані дані, передавай атмосферу без простого переліку цифр. poem: згадай справжній доречний вірш української або світової класики, назви автора й назву та коротко поясни зв’язок із погодою; цитуй лише достовірні рядки творів суспільного надбання (до 2 рядків), не вигадуй цитат чи авторства. Якщо не впевнений, напиши власне коротке двовіршя та явно познач його як авторський експромт ШІ. joke: короткий оригінальний доброзичливий жарт про фактичну погоду, з несподіваною кінцівкою, без політики, трагедій та образ. advice: 1–2 красиві речення з практичною доречною порадою щодо наданої погоди, випадково варіюй формулювання та ідеї, не вигадуй метеофактів. wish: 1–2 речення, побажання гарного дня з оригінальним доброзичливим компліментом без припущень про зовнішність чи особисті дані. prediction: одне грайливе позитивне передбачення на сьогодні, лише фантазія для настрою, без гарантій, здоров’я, грошей, небезпеки або важливих рішень. Використовуй природну українську, емодзі помірно, без HTML, Markdown, заголовків і повторення самого прогнозу. Не радь ігнорувати офіційні попередження.'},
         {role:'user',content:JSON.stringify({weather:data,style:pick(styles),predictionTheme:pick(themes),variation:crypto.randomUUID()})}
       ]}),signal:AbortSignal.timeout(15000)
     });
-    if(!response.ok){console.warn('Kilo weather extras HTTP',response.status);return '';}
+    if(!response.ok) return fail('HTTP_'+response.status,{elapsedMs:Date.now()-started});
     const payload=await response.json();
     const raw=payload.choices?.[0]?.message?.content;
-    if(typeof raw!=='string') return '';
-    const parsed=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''));
+    if(typeof raw!=='string' || !raw.trim()) return fail('EMPTY_CONTENT',{finishReason:payload.choices?.[0]?.finish_reason});
+    let parsed; try { parsed=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,'')); } catch { return fail('INVALID_JSON',{length:raw.length,finishReason:payload.choices?.[0]?.finish_reason}); }
     const keys=['description','poem','advice','wish','prediction','joke'];
-    if(!keys.every(k=>typeof parsed[k]==='string' && parsed[k].trim().length>0 && parsed[k].length<=450)) return '';
+    if(!parsed || typeof parsed!=='object') return fail('INVALID_SCHEMA');
+    const missing=keys.filter(k=>typeof parsed[k]!=='string' || !parsed[k].trim());
+    if(missing.length===keys.length) return fail('INVALID_SCHEMA',{missing});
+    for(const k of keys) { if(missing.includes(k)) parsed[k]='Цей розділ не вдалося згенерувати.'; else parsed[k]=Array.from(parsed[k].trim()).slice(0,320).join(''); }
+    console.info('Kilo weather extras success',JSON.stringify({elapsedMs:Date.now()-started,missing,model:payload.model}));
     return ['','──────────────','🌦 <b>Погода людською мовою</b>',esc(parsed.description.trim()),'','📖 <b>Поетична нотка</b>',esc(parsed.poem.trim()),'','🧣 <b>Порада від ШІ</b>',esc(parsed.advice.trim()),'','💛 <b>Побажання та комплімент</b>',esc(parsed.wish.trim()),'','🔮 <b>Передбачення дня (для настрою)</b>',esc(parsed.prediction.trim()),'','😄 <b>Погодний жарт</b>',esc(parsed.joke.trim())].join('\n');
-  } catch {console.warn('Kilo weather extras unavailable');return '';}
+  } catch(error) {return fail(error?.name==='TimeoutError'||error?.name==='AbortError'?'TIMEOUT':'REQUEST_ERROR',{elapsedMs:Date.now()-started});}
 }
 
 async function forecast(place) {
@@ -89,7 +96,9 @@ async function forecast(place) {
   const extras = await generateExtras(c,d,day);
   const full = report + extras;
   const visible = full.replace(/<[^>]*>/g,'').replace(/&(?:amp|lt|gt);/g,'x');
-  return visible.length <= 4096 ? full : report;
+  if(visible.length<=4096) return full;
+  console.warn('Kilo weather extras MESSAGE_TOO_LONG',visible.length);
+  return report+'\n\n⚠️ Творчі доповнення перевищили ліміт повідомлення.';
 }
 async function send(chat,text) {
   const response=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/sendMessage',{
