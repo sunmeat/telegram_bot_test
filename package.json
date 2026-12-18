@@ -1,0 +1,21 @@
+{
+  "name": "cheburechna",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "latest",
+    "react-dom": "latest",
+    "@marsidev/react-turnstile": "latest"
+  },
+  "devDependencies": {
+    "vite": "latest",
+    "@vitejs/plugin-react": "latest"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}
