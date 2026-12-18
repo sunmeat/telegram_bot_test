@@ -35,6 +35,31 @@ async function locate(input) {
   const results = data.results || [];
   return results.find(x=>x.country_code==='UA') || results[0];
 }
+async function generateExtras(c,d,day) {
+  if (!process.env.APPKILO_KEY) return '';
+  const styles=['затишний і ніжний','дотепний і грайливий','образний і поетичний','бадьорий і життєрадісний','теплий і дружній','лаконічний з легкою іронією'];
+  const themes=['маленька приємна несподіванка','творче натхнення','затишна мить','добра розмова','маленька перемога','нове відкриття'];
+  const pick=a=>a[crypto.randomInt(a.length)];
+  const data={now:{temperature:c.temperature_2m,feelsLike:c.apparent_temperature,condition:condition(c.weather_code),windKmh:c.wind_speed_10m},tomorrow:{date:day,min:d.temperature_2m_min[1],max:d.temperature_2m_max[1],condition:condition(d.weather_code[1]),rainChance:d.precipitation_probability_max[1],maxWindKmh:d.wind_speed_10m_max[1]}};
+  try {
+    const response=await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions',{
+      method:'POST',headers:{Authorization:'Bearer '+process.env.APPKILO_KEY,'Content-Type':'application/json'},
+      body:JSON.stringify({model:'kilo-auto/free',temperature:0.95,max_tokens:900,stream:false,messages:[
+        {role:'system',content:'Ти креативний українськомовний автор погодного бота. Створи три незалежні короткі блоки, кожного разу нові, без шаблонних повторів. Поверни лише JSON з трьома рядковими полями advice, wish, prediction. advice: 1–2 красиві речення з практичною доречною порадою щодо наданої погоди, випадково варіюй формулювання та ідеї, не вигадуй метеофактів. wish: 1–2 речення, побажання гарного дня з оригінальним доброзичливим компліментом без припущень про зовнішність чи особисті дані. prediction: одне грайливе позитивне передбачення на сьогодні, лише фантазія для настрою, без гарантій, здоров’я, грошей, небезпеки або важливих рішень. Використовуй природну українську, емодзі помірно, без HTML, Markdown, заголовків і повторення самого прогнозу. Не радь ігнорувати офіційні попередження.'},
+        {role:'user',content:JSON.stringify({weather:data,style:pick(styles),predictionTheme:pick(themes),variation:crypto.randomUUID()})}
+      ]}),signal:AbortSignal.timeout(10000)
+    });
+    if(!response.ok){console.warn('Kilo weather extras HTTP',response.status);return '';}
+    const payload=await response.json();
+    const raw=payload.choices?.[0]?.message?.content;
+    if(typeof raw!=='string') return '';
+    const parsed=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''));
+    const keys=['advice','wish','prediction'];
+    if(!keys.every(k=>typeof parsed[k]==='string' && parsed[k].trim().length>0 && parsed[k].length<=450)) return '';
+    return ['','──────────────','🧣 <b>Порада від ШІ</b>',esc(parsed.advice.trim()),'','💛 <b>Побажання та комплімент</b>',esc(parsed.wish.trim()),'','🔮 <b>Передбачення дня (для настрою)</b>',esc(parsed.prediction.trim())].join('\n');
+  } catch {console.warn('Kilo weather extras unavailable');return '';}
+}
+
 async function forecast(place) {
   const w=await json('https://api.open-meteo.com/v1/forecast',{
     latitude:place.latitude,longitude:place.longitude,timezone:'auto',forecast_days:2,
@@ -46,7 +71,7 @@ async function forecast(place) {
   if(!c || !d?.time?.[1] || !h?.time) throw new Error('Incomplete weather data');
   const day=d.time[1];
   const lines=h.time.map((t,i)=>({t,i})).filter(({t})=>t.startsWith(day)&&['00','03','06','09','12','15','18','21'].includes(t.slice(11,13))).map(({t,i})=>t.slice(11,16)+'  '+num(h.temperature_2m[i],'°C')+'  '+condition(h.weather_code[i])+' · 💧 '+num(h.precipitation_probability[i],'%'));
-  return [
+  const report = [
     '📍 <b>'+esc([place.name,place.admin1,place.country].filter(Boolean).join(', '))+'</b>',
     '', '🕒 <b>Зараз · '+esc(c.time.replace('T',' '))+'</b>', condition(c.weather_code),
     '🌡 Температура: <b>'+num(c.temperature_2m,'°C')+'</b>',
@@ -61,6 +86,7 @@ async function forecast(place) {
     '', '<b>Прогноз кожні 3 години</b>',...lines,
     '', '🕰 Місцевий час: '+esc(w.timezone), 'Дані: <a href="https://open-meteo.com/">Open-Meteo</a>'
   ].join('\n');
+  return report + await generateExtras(c,d,day);
 }
 async function send(chat,text) {
   const response=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/sendMessage',{
