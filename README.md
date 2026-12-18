@@ -1,0 +1,2 @@
+# Чебуречна
+Навчальний MVP без залежностей. Імпортуйте репозиторій у Vercel, Framework Preset: Other, без Build Command. У Settings → Environment Variables додайте TELEGRAM_BOT_TOKEN та TELEGRAM_CHAT_ID для Production. Виконайте Deploy/Redeploy. Натисніть Start у чаті з ботом і перевірте форму. Не публікуйте токен у GitHub. Валідація працює на клієнті та сервері. Для комерційного запуску потрібен захист від спаму та політика конфіденційності.
