@@ -44,19 +44,19 @@ async function generateExtras(c,d,day) {
   try {
     const response=await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions',{
       method:'POST',headers:{Authorization:'Bearer '+process.env.APPKILO_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({model:'kilo-auto/free',temperature:0.95,max_tokens:900,stream:false,messages:[
-        {role:'system',content:'Ти креативний українськомовний автор погодного бота. Створи три незалежні короткі блоки, кожного разу нові, без шаблонних повторів. Поверни лише JSON з трьома рядковими полями advice, wish, prediction. advice: 1–2 красиві речення з практичною доречною порадою щодо наданої погоди, випадково варіюй формулювання та ідеї, не вигадуй метеофактів. wish: 1–2 речення, побажання гарного дня з оригінальним доброзичливим компліментом без припущень про зовнішність чи особисті дані. prediction: одне грайливе позитивне передбачення на сьогодні, лише фантазія для настрою, без гарантій, здоров’я, грошей, небезпеки або важливих рішень. Використовуй природну українську, емодзі помірно, без HTML, Markdown, заголовків і повторення самого прогнозу. Не радь ігнорувати офіційні попередження.'},
+      body:JSON.stringify({model:'kilo-auto/free',temperature:0.95,max_tokens:1800,stream:false,messages:[
+        {role:'system',content:'Ти креативний українськомовний автор погодного бота. Створи шість незалежних коротких блоків, кожного разу нові, без шаблонних повторів. Поверни лише JSON з шістьма рядковими полями description, poem, advice, wish, prediction, joke. description: 2–3 природні образні речення про поточну погоду та погоду завтра, чітко розрізняй час, спирайся лише на надані дані, передавай атмосферу без простого переліку цифр. poem: згадай справжній доречний вірш української або світової класики, назви автора й назву та коротко поясни зв’язок із погодою; цитуй лише достовірні рядки творів суспільного надбання (до 2 рядків), не вигадуй цитат чи авторства. Якщо не впевнений, напиши власне коротке двовіршя та явно познач його як авторський експромт ШІ. joke: короткий оригінальний доброзичливий жарт про фактичну погоду, з несподіваною кінцівкою, без політики, трагедій та образ. advice: 1–2 красиві речення з практичною доречною порадою щодо наданої погоди, випадково варіюй формулювання та ідеї, не вигадуй метеофактів. wish: 1–2 речення, побажання гарного дня з оригінальним доброзичливим компліментом без припущень про зовнішність чи особисті дані. prediction: одне грайливе позитивне передбачення на сьогодні, лише фантазія для настрою, без гарантій, здоров’я, грошей, небезпеки або важливих рішень. Використовуй природну українську, емодзі помірно, без HTML, Markdown, заголовків і повторення самого прогнозу. Не радь ігнорувати офіційні попередження.'},
         {role:'user',content:JSON.stringify({weather:data,style:pick(styles),predictionTheme:pick(themes),variation:crypto.randomUUID()})}
-      ]}),signal:AbortSignal.timeout(10000)
+      ]}),signal:AbortSignal.timeout(15000)
     });
     if(!response.ok){console.warn('Kilo weather extras HTTP',response.status);return '';}
     const payload=await response.json();
     const raw=payload.choices?.[0]?.message?.content;
     if(typeof raw!=='string') return '';
     const parsed=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''));
-    const keys=['advice','wish','prediction'];
+    const keys=['description','poem','advice','wish','prediction','joke'];
     if(!keys.every(k=>typeof parsed[k]==='string' && parsed[k].trim().length>0 && parsed[k].length<=450)) return '';
-    return ['','──────────────','🧣 <b>Порада від ШІ</b>',esc(parsed.advice.trim()),'','💛 <b>Побажання та комплімент</b>',esc(parsed.wish.trim()),'','🔮 <b>Передбачення дня (для настрою)</b>',esc(parsed.prediction.trim())].join('\n');
+    return ['','──────────────','🌦 <b>Погода людською мовою</b>',esc(parsed.description.trim()),'','📖 <b>Поетична нотка</b>',esc(parsed.poem.trim()),'','🧣 <b>Порада від ШІ</b>',esc(parsed.advice.trim()),'','💛 <b>Побажання та комплімент</b>',esc(parsed.wish.trim()),'','🔮 <b>Передбачення дня (для настрою)</b>',esc(parsed.prediction.trim()),'','😄 <b>Погодний жарт</b>',esc(parsed.joke.trim())].join('\n');
   } catch {console.warn('Kilo weather extras unavailable');return '';}
 }
 
@@ -86,7 +86,10 @@ async function forecast(place) {
     '', '<b>Прогноз кожні 3 години</b>',...lines,
     '', '🕰 Місцевий час: '+esc(w.timezone), 'Дані: <a href="https://open-meteo.com/">Open-Meteo</a>'
   ].join('\n');
-  return report + await generateExtras(c,d,day);
+  const extras = await generateExtras(c,d,day);
+  const full = report + extras;
+  const visible = full.replace(/<[^>]*>/g,'').replace(/&(?:amp|lt|gt);/g,'x');
+  return visible.length <= 4096 ? full : report;
 }
 async function send(chat,text) {
   const response=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/sendMessage',{
